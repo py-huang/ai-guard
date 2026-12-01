@@ -367,8 +367,8 @@ function copyFor(phase: VoicePhase, text: string) {
     return {
       title: "正在轉成文字…",
       subtitle: "我正在整理你的語音，這一步還沒有送出。",
-      tag: "AI 正在想",
-      body: "AI 正在整理問題…",
+      tag: "整理問題中",
+      body: "整理問題中，請稍後…",
       hint: "等一下就好，問題快好了。",
       footer: "語音只用來完成本次轉錄，完成後依設定刪除",
     };
