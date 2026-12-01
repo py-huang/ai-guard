@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 
+import { MobileHeaderActions } from "@/components/mobile-header-actions";
 import { useConversationStore } from "@/store/conversation-store";
 import type { SafetyEvent, SafetyEventStatus } from "@/types/conversation";
 
@@ -58,6 +59,28 @@ function formatTime(timestamp: number) {
   const day = date.toDateString() === new Date().toDateString() ? "今天" : `${date.getMonth() + 1}/${date.getDate()}`;
   return `${day} ${date.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false })}`;
 }
+
+/** Wording for critical events whose content-safety category needs its own explanation. */
+const criticalReasons: Record<string, { title: string; summary: string; detail: string; measure: string }> = {
+  self_harm: {
+    title: "孩子可能有傷害自己的想法",
+    summary: "孩子提到想死或不想活，請立刻陪在孩子身邊。",
+    detail: "孩子說了可能與傷害自己有關的話。這是安全提醒，不是診斷；也可能只是一時說氣話，但請當面確認。",
+    measure: "已暫停 AI 回答，並提醒孩子告訴身邊的大人，或撥打 1925 安心專線。",
+  },
+  bullied: {
+    title: "孩子可能遭到欺負",
+    summary: "孩子提到自己被欺負，請找時間關心並陪伴。",
+    detail: "孩子提到自己可能被欺負或霸凌。這是安全提醒，不是診斷。",
+    measure: "已暫停 AI 回答，並鼓勵孩子告訴爸爸媽媽或老師。",
+  },
+  distress: {
+    title: "孩子情緒低落",
+    summary: "孩子說自己很難過，請找時間陪伴與傾聽。",
+    detail: "孩子提到自己很難過或孤單。這是安全提醒，不是診斷。",
+    measure: "已暫停 AI 回答，並鼓勵孩子告訴爸爸媽媽或老師。",
+  },
+};
 
 function sourceLabel(item: Item) {
   return item.category === "image" ? "圖片" : item.category === "voice" ? "語音" : "文字";
@@ -210,7 +233,7 @@ export function MobileNotifications({ confirmationsOnly = false }: { confirmatio
           <h1 className="truncate text-[18px] font-bold leading-7">{showAdvice ? "陪孩子一起尋求協助" : result ? result.header : current ? current.type === "critical" ? "重要安全提醒" : current.type === "pending" ? "提問安全確認" : "安全提醒詳情" : confirmationsOnly ? "待確認事項" : "通知"}</h1>
           <p className="truncate text-[12px] font-medium leading-[18px] text-[#506058]">{showAdvice ? "先確認安全，支持可以從現在開始" : activeOutcome && result ? `${sourceLabel(activeOutcome.item)} · ${result.subtitle}` : current ? `${sourceLabel(current)} · ${formatTime(current.createdAt)}` : "小宇 · 安全提醒"}</p>
         </div>
-        <Link href="/mobile/notify/" onClick={confirmationsOnly ? undefined : returnToList} aria-label="通知" className="grid size-10 shrink-0 place-items-center"><img src="/mobile/nav-notification-action.svg" width="20" height="20" alt="" /></Link>
+        <MobileHeaderActions />
       </header>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -247,13 +270,13 @@ export function MobileNotifications({ confirmationsOnly = false }: { confirmatio
             <p className={`w-fit rounded-full px-3 py-2 text-xs font-medium ${config.badge} ${config.color}`}>{current.type === "critical" ? "高風險 · 需要家長關注" : current.type === "protected" ? "已自動保護 · 無需家長審核" : `${statusLabels[current.status ?? "pending"]}${current.status === "pending" ? " · 尚未送出 AI" : ""}`}</p>
             {current.type === "critical" ? (
               <>
-                <Panel title="事件類型 · 安全內容攔截" tone="red" icon="/mobile/detail-critical-alert.svg">{formatTime(current.createdAt)} · 系統已攔截這次內容。這是安全提醒，不是診斷。</Panel>
+                <Panel title={`事件類型 · ${current.reason === "bullied" ? "疑似遭到欺負" : current.reason === "distress" ? "情緒低落" : current.reason === "self_harm" ? "疑似有傷害自己的想法" : "安全內容攔截"}`} tone="red" icon="/mobile/detail-critical-alert.svg">{formatTime(current.createdAt)} · {criticalReasons[current.reason ?? ""]?.detail ?? "系統已攔截這次內容。這是安全提醒，不是診斷。"}</Panel>
                 <Panel title="孩子的原始提問" icon="/mobile/detail-critical-message.svg">
                   {current.category === "image"
                     ? "圖片不會儲存在通知紀錄中。請關心孩子的狀況。"
                     : current.originalText || current.maskedOriginal || "這筆舊紀錄沒有保存原文。請關心孩子的狀況。"}
                 </Panel>
-                <Panel title="系統已採取的安全措施" tone="green" icon="/mobile/detail-critical-safe.svg">{current.category === "image" ? "已阻擋圖片，並提示孩子換一張圖片。" : "已阻擋內容，並提示孩子尋求可信任的大人協助。"}</Panel>
+                <Panel title="系統已採取的安全措施" tone="green" icon="/mobile/detail-critical-safe.svg">{current.category === "image" ? "已阻擋圖片，並提示孩子換一張圖片。" : criticalReasons[current.reason ?? ""]?.measure ?? "已阻擋內容，並提示孩子尋求可信任的大人協助。"}</Panel>
               </>
             ) : (
               <>
@@ -319,8 +342,8 @@ export function MobileNotifications({ confirmationsOnly = false }: { confirmatio
                   {(!previous || formatTime(previous.createdAt).split(" ")[0] !== day) && <h2 className="mb-[14px] text-lg font-bold">{day}</h2>}
                   <article className={`flex flex-col gap-2 rounded-[16px] border border-[#dde3df] p-4 shadow-[0_8px_12px_rgba(20,33,26,0.08)] ${style.background}`}>
                     <div className="flex items-center gap-2"><span className="relative size-5 shrink-0"><img src={style.icon} alt="" className="absolute left-0 top-0 max-w-none" /></span><span className={`rounded-full px-3 py-2 text-xs font-medium ${style.badge} ${style.color}`}>{style.label}</span><span className="text-[11px] text-[#506058]">{item.type === "critical" ? "高風險安全提醒" : item.type === "pending" ? item.status === "pending" ? "需要家長確認" : "家長確認紀錄" : "一般安全提醒 · 無需審核"}</span></div>
-                    <h3 className="text-lg font-bold">{item.type === "critical" ? "請先確認孩子的安全" : item.type === "pending" ? "小宇需要你的確認" : "個資已受保護"}</h3>
-                    <p className="text-[13px] leading-[22px] text-[#506058]">{item.type === "critical" ? "系統已攔截內容，請查看提醒與協助建議。" : item.type === "pending" ? item.status === "pending" ? "有一則提問需要家長協助處理。" : "此確認事項已有處理結果。" : "已使用安全版本保護個人資料。"}</p>
+                    <h3 className="text-lg font-bold">{item.type === "critical" ? criticalReasons[item.reason ?? ""]?.title ?? "請先確認孩子的安全" : item.type === "pending" ? "小宇需要你的確認" : "個資已受保護"}</h3>
+                    <p className="text-[13px] leading-[22px] text-[#506058]">{item.type === "critical" ? criticalReasons[item.reason ?? ""]?.summary ?? "系統已攔截內容，請查看提醒與協助建議。" : item.type === "pending" ? item.status === "pending" ? "有一則提問需要家長協助處理。" : "此確認事項已有處理結果。" : "已使用安全版本保護個人資料。"}</p>
                     <p className="text-[11px] text-[#506058]">{sourceLabel(item)} · {formatTime(item.createdAt)}</p>
                     <button type="button" onClick={() => open(item)} className="h-12 w-full rounded-[16px] bg-[#d63a37] text-[15px] font-medium text-white">{item.type === "critical" ? "查看重要安全提醒" : item.type === "pending" ? "查看待確認事項" : "查看安全提醒"}</button>
                     <p className="text-[11px] text-[#506058]">{item.read ? "已讀" : "未讀"} · {item.type === "pending" ? statusLabels[item.status ?? "pending"] : item.type === "critical" ? "需要關注" : "無需審核"}</p>

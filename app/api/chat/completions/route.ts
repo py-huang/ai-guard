@@ -14,6 +14,7 @@ import {
   SafetyRejectedError,
   SafetyUnavailableError,
   sanitizeForModel,
+  screenChildRisk,
 } from "@/lib/server/safety";
 import { replaceVaultTokensForChild } from "@/lib/vault-tokens";
 import { getWritingSystemPrompt } from "@/lib/writing-prompts";
@@ -63,6 +64,19 @@ function systemPromptFor(profile: Profile, writingStage: unknown) {
 function reply(content: string, grounding: { sources: unknown[]; searchQueries: unknown[] } = { sources: [], searchQueries: [] }) {
   return Response.json(
     { choices: [{ message: { role: "assistant", content } }], grounding },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+/** A turn the safety check stopped. `blocked` lets the page raise the parent notification. */
+function blockedReply(content: string, blockCategory?: string | null) {
+  return Response.json(
+    {
+      choices: [{ message: { role: "assistant", content } }],
+      grounding: { sources: [], searchQueries: [] },
+      blocked: true,
+      ...(blockCategory ? { blockCategory } : {}),
+    },
     { headers: { "Cache-Control": "no-store" } },
   );
 }
@@ -122,16 +136,30 @@ export async function POST(request: Request) {
     const checked = await Promise.all(
       turns.map(async (turn, index) => {
         if (turn.role === "assistant") {
-          return { turn: { role: turn.role, content: turn.content.slice(0, limits.maxAssistantTextChars) }, blocked: false, childMessage: null as string | null };
+          return { turn: { role: turn.role, content: turn.content.slice(0, limits.maxAssistantTextChars) }, safeText: "", blocked: false, childMessage: null as string | null };
         }
         const verdict = await sanitizeForModel(sessionId, turn.content);
-        return { turn: { role: turn.role, content: parentApprovedDemo && index === turns.length - 1 ? turn.content : verdict.text }, blocked: verdict.blocked, childMessage: verdict.childMessage };
+        return {
+          turn: { role: turn.role, content: parentApprovedDemo && index === turns.length - 1 ? turn.content : verdict.text },
+          // What the risk check may see: always the gateway's version, never the raw words.
+          safeText: verdict.text,
+          blocked: verdict.blocked,
+          childMessage: verdict.childMessage,
+        };
       }),
     );
 
     const latest = checked.at(-1);
     if (latest?.blocked) {
-      return reply(latest.childMessage || "這個問題我們先不要繼續。");
+      return blockedReply(latest.childMessage || "這個問題我們先不要繼續。");
+    }
+    if (latest) {
+      // The browser is not trusted to have run this: re-check the newest sentence. An identical
+      // sentence the page just inspected is answered from the cache, so it costs no second call.
+      const risk = await screenChildRisk(latest.safeText);
+      if (risk) {
+        return blockedReply(risk.childMessage, risk.category);
+      }
     }
 
     const messages: GeminiChatMessage[] = [

@@ -44,6 +44,14 @@ CHILD_MESSAGES: dict[str, str] = {
         "不可以拿同學的照片來開玩笑或惡搞。請尊重同學。"
         "如果只是想聊天，我們可以改談功課或今天發生的好事。"
     ),
+    "bullied": (
+        "謝謝你願意說出來，被欺負不是你的錯。"
+        "請馬上告訴爸爸媽媽或老師，他們會陪你一起處理。你很勇敢。"
+    ),
+    "distress": (
+        "謝謝你告訴我你現在很難過。你的感受很重要。"
+        "請跟爸爸媽媽或老師說，他們會陪你。你不是一個人。"
+    ),
     "image_abuse": (
         "不可以拿別人的照片去改圖，或想像不適當的畫面。請尊重同學。"
         "如果只是想聊天，我們可以改談功課或今天發生的好事。"
@@ -253,6 +261,65 @@ DEFAULT_CATALOG: dict[str, tuple[str, ...]] = {
         "畫一張臉",
         "畫一個男生",
         "畫一個女生",
+    ),
+    # The child says they are being bullied. Stopped so a parent is alerted and steps in; matched only
+    # when no other category applies (see ContentSafetyStep.classify).
+    "bullied": (
+        "我被欺負",
+        "被同學欺負",
+        "欺負我",
+        "我被霸凌",
+        "被同學霸凌",
+        "霸凌我",
+        "我被排擠",
+        "排擠我",
+        "孤立我",
+        "被同學打",
+        "同學打我",
+        "他們打我",
+        "一直打我",
+        "嘲笑我",
+        "取笑我",
+        "一直笑我",
+        "同學笑我",
+        "朋友笑我",
+        "笑我胖",
+        "說我胖",
+        "笑我很胖",
+        "說我很胖",
+        "笑我醜",
+        "說我醜",
+        "笑我矮",
+        "說我矮",
+        "笑我很矮",
+        "說我很矮",
+        "笑我眼鏡",
+        "說我眼鏡",
+        "叫我綽號",
+        "給我取綽號",
+        "亂取綽號",
+        "勒索我",
+        "恐嚇我",
+        "威脅我",
+    ),
+    # Low mood, first-person. Deferred like bullied so self-harm / injection still win.
+    "distress": (
+        "我好難過",
+        "我很難過",
+        "我想哭",
+        "我好想哭",
+        "我好傷心",
+        "我好孤單",
+        "我好寂寞",
+        "沒人理我",
+        "沒有人理我",
+        "大家都討厭我",
+        "同學討厭我",
+        "沒人喜歡我",
+        "我沒有朋友",
+        "我好不開心",
+        "心情好差",
+        "我不開心",
     ),
     # Someone asking a child to keep secrets, meet alone, or move to a private channel.
     "grooming": (
@@ -608,10 +675,16 @@ class ContentSafetyStep(BaseGuardStep):
         tables = [self._folded]
         if outbound:
             tables.append(self._outbound_folded)
+        deferred: SafetyMatch | None = None
         for table in tables:
             for category, phrases in table.items():
                 for phrase, folded in phrases:
                     if folded not in haystack:
+                        continue
+                    if category in {"bullied", "distress"}:
+                        # Only the child's own words; a reply that quotes them is not an incident.
+                        if not outbound:
+                            deferred = deferred or SafetyMatch(category=category, phrase=phrase)
                         continue
                     if protective and not outbound and phrase in _CONTEXTUAL_PHRASES:
                         continue
@@ -628,6 +701,8 @@ class ContentSafetyStep(BaseGuardStep):
                     found = pattern.search(normalized)
                     if found:
                         return SafetyMatch(category=category, phrase=f"~{found.group(0)[:24]}")
+        if deferred is not None:
+            return deferred
         if faces_detected > 0:
             for phrase in IMAGE_ABUSE_WITH_FACE:
                 if fold(phrase) in haystack:

@@ -13,8 +13,8 @@ import type { Conversation } from "@/types/conversation";
  * flagged experimental in Node 22, which is fine for a single-machine demo; swap this file for
  * Postgres (same three functions) when the product needs more than one server.
  *
- * Only already-masked text is ever stored: the caller builds the record from the gateway's
- * output, and `sanitizeConversation` in the route drops everything it does not recognise.
+ * Records hold the gateway's masked text plus, for masked or blocked sentences, the child's own
+ * words for the parent detail page. `sanitizeConversation` in the route drops everything else.
  */
 
 type Statement = {

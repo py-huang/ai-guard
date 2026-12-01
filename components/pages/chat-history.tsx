@@ -102,7 +102,7 @@ export function ChatHistory() {
                     <Link className="flex items-center gap-4 whitespace-nowrap rounded-[22px] border border-[#edf0ee] bg-white px-5 py-4 hover:border-[#cfe8da]" href={item.href}>
                       <span className="w-12 shrink-0 text-sm text-[#8a968f]">{timeLabel(item.updatedAt)}</span>
                       <span className="min-w-0 flex-1 overflow-hidden font-medium">{item.title}</span>
-                      <span className={item.mode === "writing" ? "shrink-0 rounded-full bg-[#ffe7d7] px-3 py-1 text-xs text-[#a35a2d]" : "shrink-0 rounded-full bg-[#ecf9f3] px-3 py-1 text-xs text-[#177049]"}>{item.mode === "writing" ? "作業模式" : item.category === "voice" ? "語音" : "文字"}</span>
+                      <span className={item.mode === "writing" ? "shrink-0 rounded-full bg-[#ffe7d7] px-3 py-1 text-xs text-[#a35a2d]" : item.category === "voice" ? "shrink-0 rounded-full bg-[#ecf6ff] px-3 py-1 text-xs text-[#25324a]" : "shrink-0 rounded-full bg-[#ecf9f3] px-3 py-1 text-xs text-[#177049]"}>{item.mode === "writing" ? "作業模式" : item.category === "voice" ? "語音" : "文字"}</span>
                       <span aria-hidden="true">→</span>
                     </Link>
                   </li>

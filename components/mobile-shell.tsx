@@ -9,6 +9,15 @@ import type { SafetyEvent } from "@/types/conversation";
 
 function notificationDescription(event: SafetyEvent) {
   if (event.type === "critical") {
+    if (event.reason === "self_harm") {
+      return "孩子說了可能與傷害自己有關的話，請立刻查看。";
+    }
+    if (event.reason === "bullied") {
+      return "孩子提到自己可能被欺負，點擊查看。";
+    }
+    if (event.reason === "distress") {
+      return "孩子說自己很難過，點擊查看。";
+    }
     return "系統已攔截一則高風險內容，點擊查看。";
   }
   if (event.type === "pending") {
@@ -26,7 +35,12 @@ const tabs = [
 
 export function MobileShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { newSafetyNotification: notification, dismissSafetyNotification } = useConversationStore();
+  const { conversations, newSafetyNotification: notification, dismissSafetyNotification } = useConversationStore();
+  const events = conversations.flatMap((conversation) => conversation.safetyEvents ?? []);
+  const badges: Record<string, number> = {
+    "/mobile/confirm/": events.filter((event) => event.type === "pending" && event.status === "pending").length,
+    "/mobile/notify/": events.filter((event) => event.type === "critical" && !event.acknowledged).length,
+  };
   const [scale, setScale] = useState(1);
   const [time, setTime] = useState("--:--");
 
@@ -35,7 +49,7 @@ export function MobileShell({ children }: { children: ReactNode }) {
       return;
     }
 
-    const timeout = window.setTimeout(() => dismissSafetyNotification(notification), 4_000);
+    const timeout = window.setTimeout(() => dismissSafetyNotification(notification), 7_000);
     return () => window.clearTimeout(timeout);
   }, [notification, dismissSafetyNotification]);
 
@@ -88,14 +102,24 @@ export function MobileShell({ children }: { children: ReactNode }) {
                 ? pathname === "/mobile" || pathname === "/mobile/"
                 : pathname.startsWith(href.replace(/\/$/, ""));
 
+              const badge = badges[href] ?? 0;
+
               return (
                 <Link
                   key={href}
                   aria-current={isActive ? "page" : undefined}
+                  aria-label={badge ? `${label}，${badge} 則` : undefined}
                   className={`flex h-[58px] w-[89.5px] shrink-0 flex-col items-center justify-center gap-[3px] rounded-[14px] pb-1 pt-1.5 ${isActive ? "bg-[#ecf9f3] text-[#177049]" : "text-[#506058]"}`}
                   href={href}
                 >
-                  <img src={isActive && href === "/mobile/confirm/" ? "/mobile/nav-confirm-active.svg" : icon} width="24" height="24" alt="" aria-hidden="true" />
+                  <span className="relative">
+                    <img src={isActive && href === "/mobile/confirm/" ? "/mobile/nav-confirm-active.svg" : icon} width="24" height="24" alt="" aria-hidden="true" />
+                    {badge ? (
+                      <span className="absolute -right-2.5 -top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[#d63a37] px-1 text-[11px] font-bold leading-none text-white ring-2 ring-white" aria-hidden="true">
+                        {badge > 99 ? "99+" : badge}
+                      </span>
+                    ) : null}
+                  </span>
                   <span className="w-20 text-center text-[11px] leading-[18px] tracking-[0.2px]">{label}</span>
                 </Link>
               );

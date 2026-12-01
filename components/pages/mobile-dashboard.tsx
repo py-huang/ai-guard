@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 
+import { MobileHeaderActions } from "@/components/mobile-header-actions";
+import { currentWeek, inWeek } from "@/lib/week";
 import { useConversationStore } from "@/store/conversation-store";
 import type { Conversation } from "@/types/conversation";
 
@@ -28,20 +30,26 @@ function recordIcon(conversation: Conversation) {
     : "/mobile/topic-writing-record.svg";
 }
 
+function hasChildTurn(conversation: Conversation) {
+  return conversation.messages.some((message) => message.role === "user");
+}
+
 export function MobileDashboard() {
   const { ready, conversations } = useConversationStore();
-  const recent = [...conversations].sort((left, right) => right.updatedAt - left.updatedAt).slice(0, 3);
+  const week = currentWeek();
+  const thisWeek = conversations.filter((conversation) => inWeek(conversation.updatedAt, week) && hasChildTurn(conversation));
+  const recent = [...thisWeek].sort((left, right) => right.updatedAt - left.updatedAt).slice(0, 3);
   const pendingCount = ready
     ? conversations.reduce((count, conversation) => count + (conversation.safetyEvents ?? []).filter(
       (event) => event.type === "pending" && event.status === "pending",
     ).length, 0)
     : 0;
-  const hasUnacknowledgedHighRisk = ready && conversations.some((conversation) =>
-    (conversation.safetyEvents ?? []).some((event) => event.type === "critical" && !event.acknowledged),
-  );
-  const topicCount = ready
-    ? new Set(conversations.map(({ topic }) => topic?.trim()).filter((topic): topic is string => Boolean(topic))).size
+  const highRiskCount = ready
+    ? conversations.reduce((count, conversation) => count + (conversation.safetyEvents ?? []).filter(
+      (event) => event.type === "critical" && !event.acknowledged,
+    ).length, 0)
     : 0;
+  const hasUnacknowledgedHighRisk = highRiskCount > 0;
   const safetyState = hasUnacknowledgedHighRisk ? "critical" : pendingCount > 0 ? "pending" : "safe";
 
   return (
@@ -50,11 +58,9 @@ export function MobileDashboard() {
         <div className="grid size-[38px] shrink-0 place-items-center rounded-[12px] bg-[#d63a37] text-[18px] font-bold leading-[27px] text-white">✦</div>
         <div className="min-w-0 flex-1 overflow-hidden">
           <h1 className="truncate text-[18px] font-bold leading-7">本週使用總覽</h1>
-          <p className="truncate text-[12px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">小宇 · 10/23–10/29</p>
+          <p className="truncate text-[12px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">小宇 · {week.label}</p>
         </div>
-        <Link className="grid size-10 shrink-0 place-items-center rounded-full" href="/mobile/notify/" aria-label="通知">
-          <img src="/mobile/nav-notification-action.svg" width="20" height="20" alt="" aria-hidden="true" />
-        </Link>
+        <MobileHeaderActions />
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-none">
@@ -114,9 +120,9 @@ export function MobileDashboard() {
 
           <section className="mx-4 rounded-[20px] border border-[#dde3df] bg-white p-4" aria-label="本週摘要">
             <div className="flex items-center gap-2">
-              <Metric icon="/mobile/metric-interactions.svg" value={ready ? conversations.length : 0} label="互動紀錄" />
-              <Metric icon="/mobile/metric-topics.svg" value={topicCount} label="使用主題" />
-              <Metric icon="/mobile/metric-pending.svg" value={pendingCount} label="待確認" accent />
+              <Metric href="/mobile/history/" icon="/mobile/metric-interactions.svg" value={ready ? thisWeek.length : 0} label="互動紀錄" />
+              <Metric href="/mobile/confirm/" icon="/mobile/metric-pending.svg" value={pendingCount} label="待確認" valueClass="text-[#a35a2d]" />
+              <Metric href="/mobile/notify/" icon="/mobile/notify-icon-critical.svg" value={highRiskCount} label="高風險" valueClass="text-[#c93636]" />
             </div>
           </section>
 
@@ -166,7 +172,7 @@ export function MobileDashboard() {
             <ul className="space-y-1.5">
               {topicRows.map((row) => {
                 const count = ready
-                  ? conversations.filter((conversation) => row.aliases.some((alias) => conversation.topic?.includes(alias))).length
+                  ? thisWeek.filter((conversation) => row.aliases.some((alias) => conversation.topic?.includes(alias))).length
                   : 0;
 
                 return (
@@ -188,16 +194,16 @@ export function MobileDashboard() {
   );
 }
 
-function Metric({ icon, value, label, accent = false }: { icon: string; value: number; label: string; accent?: boolean }) {
-  const iconSize = icon.includes("pending") ? 20 : 24;
+function Metric({ icon, value, label, href, valueClass = "text-[#13221b]" }: { icon: string; value: number; label: string; href: string; valueClass?: string }) {
+  const iconSize = icon.includes("pending") || icon.includes("critical") ? 20 : 24;
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
+    <Link className="flex min-w-0 flex-1 items-center gap-2" href={href}>
       <img src={icon} width={iconSize} height={iconSize} alt="" aria-hidden="true" />
       <div className="min-w-0">
-        <p className={`text-[24px] font-bold leading-8 tracking-[-0.1px] ${accent ? "text-[#d63a37]" : "text-[#13221b]"}`}>{value}</p>
+        <p className={`text-[24px] font-bold leading-8 tracking-[-0.1px] ${valueClass}`}>{value}</p>
         <p className="truncate text-[12px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">{label}</p>
       </div>
-    </div>
+    </Link>
   );
 }

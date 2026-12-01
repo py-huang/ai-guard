@@ -140,6 +140,7 @@ function sanitizeConversation(value: unknown): Conversation | null {
     messages.push({
       role: message.role,
       content: text(message.content),
+      ...(typeof message.originalContent === "string" && message.originalContent ? { originalContent: text(message.originalContent) } : {}),
       ...(message.protected === true ? { protected: true } : {}),
       ...(message.blocked === true ? { blocked: true } : {}),
     });
@@ -165,6 +166,8 @@ function sanitizeConversation(value: unknown): Conversation | null {
       category: "voice",
       ...(typeof event.maskedOriginal === "string" ? { maskedOriginal: text(event.maskedOriginal, 500) } : {}),
       ...(typeof event.safeText === "string" ? { safeText: text(event.safeText, 500) } : {}),
+      ...(typeof event.originalText === "string" && event.originalText ? { originalText: text(event.originalText, 500) } : {}),
+      ...(typeof event.reason === "string" && /^[a-z_]{1,32}$/.test(event.reason) ? { reason: event.reason } : {}),
       read: false,
       acknowledged: false,
     });

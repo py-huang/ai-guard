@@ -64,6 +64,17 @@ function loadConfig() {
       searchTimeoutMs: readInt("GEMINI_SEARCH_TIMEOUT_MS", 8_000, 1_000),
       transcribeTimeoutMs: readInt("GEMINI_TRANSCRIBE_TIMEOUT_MS", 30_000, 1_000),
     },
+    riskCheck: {
+      /**
+       * Second opinion from Gemini on messages the gateway's word lists let through: a child
+       * saying they are being bullied, are very sad, or want to die rarely uses the exact
+       * phrases a list can hold. It can only add a block, never lift one. Needs GEMINI_API_KEY.
+       */
+      enabled: readBool("RISK_CHECK_ENABLED", true),
+      /** Small, fast models only: this runs before every reply. */
+      models: readList("GEMINI_RISK_MODELS", "gemini-3.5-flash-lite,gemini-flash-latest"),
+      timeoutMs: readInt("GEMINI_RISK_TIMEOUT_MS", 6_000, 1_000),
+    },
     voiceRecords: {
       /**
        * Where watch call records live. "local" keeps them in the browser (same browser as the

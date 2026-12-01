@@ -114,7 +114,7 @@ export function WatchVoiceCall({
                 );
               })}
             </div>
-            <div className="absolute top-[435px] left-7 w-[306px] text-left text-sm leading-[22px] font-normal text-[#8a968f]">
+            <div className="absolute top-[432px] left-7 w-[306px] text-left text-base leading-6 font-normal text-[#8a968f]">
               <p>{status[0]}</p>
               <p>{status[1]}</p>
             </div>

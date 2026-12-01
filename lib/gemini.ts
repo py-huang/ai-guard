@@ -1,6 +1,6 @@
 import "server-only";
 
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, HarmBlockThreshold, HarmCategory } from "@google/genai";
 
 import { getConfig } from "@/lib/server/config";
 import { logError } from "@/lib/server/log";
@@ -36,7 +36,23 @@ type GenerateGeminiTextOptions = {
   temperature?: number;
   image?: { mimeType: string; data: string };
   googleSearch?: boolean;
+  /** Replaces the configured model order (e.g. a small, fast model for classification). */
+  models?: string[];
+  /** Per-request deadline, replacing the default for plain (non-search) calls. */
+  timeoutMs?: number;
+  /**
+   * For classifiers that must read distressing text: Gemini's own filters would otherwise refuse
+   * to answer exactly the sentences we need a verdict on.
+   */
+  relaxSafetyFilters?: boolean;
 };
+
+const RELAXED_SAFETY_SETTINGS = [
+  HarmCategory.HARM_CATEGORY_HARASSMENT,
+  HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+  HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+  HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+].map((category) => ({ category, threshold: HarmBlockThreshold.BLOCK_NONE }));
 
 let cachedClient: { apiKey: string; client: GoogleGenAI } | null = null;
 
@@ -68,7 +84,16 @@ const TRADITIONAL_CHINESE_RULE = `語言硬性規定（優先於其他指示）
 - 用台灣用語，例如「影片」不說「視頻」、「軟體」不說「軟件」、「網路」不說「網絡」、「品質」不說「質量」、「記憶體」不說「內存」。
 - 專有名詞、程式碼、使用者提供的英文可保留原文。`;
 
-export async function generateGeminiText({ messages, responseMimeType, temperature, image, googleSearch }: GenerateGeminiTextOptions): Promise<GenerateGeminiResult> {
+export async function generateGeminiText({
+  messages,
+  responseMimeType,
+  temperature,
+  image,
+  googleSearch,
+  models: modelOverride,
+  timeoutMs: timeoutOverride,
+  relaxSafetyFilters,
+}: GenerateGeminiTextOptions): Promise<GenerateGeminiResult> {
   const systemInstruction = [
     ...messages.filter((message) => message.role === "system").map((message) => message.content),
     // Applied to every caller (chat, voice, writing, image) so replies never drift into simplified Chinese,
@@ -94,11 +119,12 @@ export async function generateGeminiText({ messages, responseMimeType, temperatu
   }
 
   const client = getGeminiClient();
-  const models = getGeminiModels();
+  const models = modelOverride?.length ? modelOverride : getGeminiModels();
   const useSearch = Boolean(googleSearch && !responseMimeType);
   let lastError: unknown;
 
-  const { timeoutMs, searchTimeoutMs } = getConfig().gemini;
+  const { timeoutMs: defaultTimeoutMs, searchTimeoutMs } = getConfig().gemini;
+  const timeoutMs = timeoutOverride ?? defaultTimeoutMs;
 
   const requestOnce = async (model: string, search: boolean, signal: AbortSignal) => {
     const response = await client.models.generateContent({
@@ -110,6 +136,7 @@ export async function generateGeminiText({ messages, responseMimeType, temperatu
         ...(responseMimeType ? { responseMimeType } : {}),
         ...(temperature === undefined ? {} : { temperature }),
         ...(search ? { tools: [{ googleSearch: {} }] } : {}),
+        ...(relaxSafetyFilters ? { safetySettings: RELAXED_SAFETY_SETTINGS } : {}),
       },
     });
     const text = response.text?.trim();

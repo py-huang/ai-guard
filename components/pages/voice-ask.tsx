@@ -14,6 +14,7 @@ type BrowserSpeechRecognition = {
 
 type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
+import { ProgressHint } from "@/components/progress-hint";
 import { pcmToWav } from "@/lib/audio-wav";
 import { transcribeVoice } from "@/lib/voice-transcribe";
 
@@ -248,11 +249,13 @@ export function VoiceAsk({ onConfirm, onUseText }: Props) {
       <div className="mx-auto flex w-full max-w-[860px] flex-1 flex-col">
         <h1 className="text-lg font-bold leading-7 text-[#13221b]">用聲音提問</h1>
 
-        <div className="relative mt-10 pr-[180px]">
-          <p className="text-[13px] font-medium leading-5 text-[#4f9cda]">AI 語音</p>
-          <h2 className="mt-2 text-[38px] font-bold leading-[52px] text-[#13221b]">{copy.title}</h2>
-          <p className="mt-1 max-w-[640px] text-base font-normal leading-[26px] text-[#506058]">{copy.subtitle}</p>
-          <div className="absolute right-0 top-0 grid size-40 place-items-center">
+        <div className="relative mt-6 flex flex-col-reverse gap-2 sm:mt-10 sm:block sm:pr-[180px]">
+          <div>
+            <p className="text-[13px] font-medium leading-5 text-[#4f9cda]">AI 語音</p>
+            <h2 className="mt-2 text-[30px] font-bold leading-[42px] text-[#13221b] sm:text-[38px] sm:leading-[52px]">{copy.title}</h2>
+            <p className="mt-1 max-w-[640px] text-base font-normal leading-[26px] text-[#506058]">{copy.subtitle}</p>
+          </div>
+          <div className="relative grid size-40 shrink-0 place-items-center self-center sm:absolute sm:right-0 sm:top-0">
             <img alt="" aria-hidden="true" className="max-w-none" height={halo.haloHeight} src={halo.halo} width={halo.haloWidth} />
             <div className="absolute left-1/2 top-1/2 size-[54px] -translate-x-1/2 -translate-y-1/2 overflow-hidden drop-shadow-[0px_2px_3px_rgba(20,33,26,0.06)]">
               <img alt="" aria-hidden="true" className="absolute left-0 top-0 max-w-none origin-top-left scale-[0.5625]" height={96} src={halo.icon} width={96} />
@@ -285,6 +288,8 @@ export function VoiceAsk({ onConfirm, onUseText }: Props) {
               onChange={(event) => setPreviewText(event.target.value)}
               value={previewText}
             />
+          ) : phase === "processing" ? (
+            <ProgressHint className="text-lg font-medium" messages={["正在把聲音轉成文字…", "正在整理你說的話…", "快好了…"]} />
           ) : (
             <p className="text-xl font-bold leading-[30px] text-[#13221b]">{copy.body}</p>
           )}
@@ -363,8 +368,8 @@ function copyFor(phase: VoicePhase, text: string) {
       title: "正在轉成文字…",
       subtitle: "我正在整理你的語音，這一步還沒有送出。",
       tag: "AI 正在想",
-      body: "AI 正在整理答案…",
-      hint: "等一下就好，答案快好了。",
+      body: "AI 正在整理問題…",
+      hint: "等一下就好，問題快好了。",
       footer: "語音只用來完成本次轉錄，完成後依設定刪除",
     };
   }
@@ -403,7 +408,7 @@ function haloFor(phase: VoicePhase) {
     return { halo: "/safety/voice-mic-halo.svg", haloWidth: 160, haloHeight: 160, icon: "/safety/illustration-system-spark.svg" };
   }
   if (phase === "preview") {
-    return { halo: "/safety/voice-mic-halo-success.svg", haloWidth: 95, haloHeight: 95, icon: "/safety/illustration-system-success.svg" };
+    return { halo: "/safety/voice-mic-halo.svg", haloWidth: 160, haloHeight: 160, icon: "/safety/illustration-system-success.svg" };
   }
   if (phase === "error") {
     return { halo: "/safety/voice-mic-halo.svg", haloWidth: 160, haloHeight: 160, icon: "/safety/illustration-safety-warning-triangle.svg" };

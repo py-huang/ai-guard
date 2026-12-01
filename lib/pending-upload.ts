@@ -9,3 +9,7 @@ export function takePendingUpload() {
   pendingFile = null;
   return file;
 }
+
+export function clearPendingUpload() {
+  pendingFile = null;
+}

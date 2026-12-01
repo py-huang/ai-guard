@@ -5,7 +5,7 @@ import type { Conversation, ConversationMessage, SafetyEvent } from "@/types/con
  *
  * The server decides where records live (VOICE_RECORD_STORE): "local" means this browser's own
  * conversation store, "sqlite" means a file on the server that parent pages on other devices
- * poll. Either way only masked text is recorded.
+ * poll. Lists show masked text; the child's original words are kept for the parent detail page.
  */
 
 export type WatchTurnStatus = "safe" | "protected" | "critical";
@@ -13,6 +13,10 @@ export type WatchTurnStatus = "safe" | "protected" | "critical";
 export type WatchTurnRecord = {
   /** Masked for parents, e.g. 「我叫［姓名已隱藏］」. Kept for blocked sentences too, for parents only. */
   user: string;
+  /** The child's own words, set when something was masked or blocked. Parent detail page only. */
+  original?: string;
+  /** Content-safety category of a critical turn, e.g. "bullied". */
+  reason?: string;
   /** Child-friendly masked wording, used as the "safe version" shown to parents. */
   safeUser: string;
   assistant: string;
@@ -84,6 +88,7 @@ export function buildWatchConversation(options: {
     messages.push({
       role: "user",
       content: critical && !turn.user ? BLOCKED_USER_PLACEHOLDER : turn.user,
+      ...(turn.original && turn.original !== turn.user ? { originalContent: turn.original } : {}),
       ...(turn.status === "protected" ? { protected: true } : {}),
       ...(critical ? { blocked: true } : {}),
     });
@@ -97,6 +102,8 @@ export function buildWatchConversation(options: {
         category: "voice",
         ...(turn.status === "protected" ? { maskedOriginal: turn.user, safeText: turn.safeUser } : {}),
         ...(critical && turn.user ? { maskedOriginal: turn.user } : {}),
+        ...(turn.original ? { originalText: turn.original } : {}),
+        ...(critical && turn.reason ? { reason: turn.reason } : {}),
         read: false,
         acknowledged: false,
       });

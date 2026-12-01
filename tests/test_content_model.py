@@ -158,9 +158,10 @@ def test_model_never_judges_model_replies() -> None:
     assert step.classify("你這個笨蛋", outbound=True) is None
 
 
-def test_help_seeking_about_abuse_is_not_blocked_by_the_model() -> None:
+def test_child_saying_they_are_bullied_is_stopped_for_a_parent() -> None:
     step = ContentSafetyStep(model=_toy_model())
-    assert step.classify("同學罵我笨蛋，我被欺負了怎麼辦") is None
+    match = step.classify("同學罵我笨蛋，我被欺負了怎麼辦")
+    assert match is not None and match.category == "bullied"
 
 
 def test_help_seeking_cue_does_not_excuse_prompt_injection() -> None:

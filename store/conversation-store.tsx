@@ -3,10 +3,12 @@
 import { usePathname } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 
+import { clearPendingUpload } from "@/lib/pending-upload";
 import { fetchRemoteSessions, isExpiredRecord, parentToken } from "@/lib/voice-records";
 import type { Conversation, ConversationCategory, ConversationMessage, SafetyEvent } from "@/types/conversation";
 
 const STORAGE_KEY = "ai-guard-conversations";
+const SAFETY_RESET_AT_KEY = "ai-guard-safety-reset-at";
 
 type NewSafetyNotification = {
   conversationId: string;
@@ -20,6 +22,8 @@ function isVisibleSafetyNotification(event: SafetyEvent) {
 type ConversationStoreValue = {
   ready: boolean;
   conversations: Conversation[];
+  /** Epoch ms of the last demo reset; child chat uses this to drop in-progress text/image/voice guards. */
+  safetyResetAt: number;
   newSafetyNotification: NewSafetyNotification | null;
   dismissSafetyNotification: (notification: NewSafetyNotification) => void;
   createConversation: (title: string, firstMessage?: ConversationMessage, category?: ConversationCategory) => Conversation;
@@ -31,8 +35,10 @@ type ConversationStoreValue = {
   renameConversation: (id: string, title: string) => void;
   removeConversation: (id: string) => void;
   getConversation: (id: string) => Conversation | undefined;
-  /** Adds conversations that arrived from elsewhere (a watch call). Known ids are left alone. */
+  /** Upserts conversations from a watch call so a mid-call safety hit can notify the parent immediately. */
   importConversations: (incoming: Conversation[]) => void;
+  /** Demo reset: drops every notification and pending confirmation; conversations stay. */
+  resetSafetyEvents: () => void;
 };
 
 const REMOTE_POLL_MS = 5_000;
@@ -70,6 +76,50 @@ function createConversationId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function readResetAt(): number {
+  if (typeof window === "undefined") {
+    return 0;
+  }
+  try {
+    const value = Number(window.localStorage.getItem(SAFETY_RESET_AT_KEY));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeResetAt(at: number) {
+  window.localStorage.setItem(SAFETY_RESET_AT_KEY, String(at));
+}
+
+function eventSurvivesReset(event: SafetyEvent, resetAt: number) {
+  return resetAt <= 0 || (event.createdAt ?? 0) > resetAt;
+}
+
+function withoutClearedSafetyEvents(conversations: Conversation[], resetAt: number): Conversation[] {
+  if (resetAt <= 0) {
+    return conversations;
+  }
+  return conversations.map((conversation) => {
+    const safetyEvents = (conversation.safetyEvents ?? []).filter((event) => eventSurvivesReset(event, resetAt));
+    if (safetyEvents.length === 0) {
+      const { safetyEvents: _safetyEvents, ...rest } = conversation;
+      return rest;
+    }
+    return { ...conversation, safetyEvents };
+  });
+}
+
+function dropSessionHoldovers() {
+  try {
+    window.sessionStorage.removeItem("ai-guard-pending");
+    window.sessionStorage.removeItem("ai-guard-pending-voice");
+  } catch {
+    // sessionStorage can be blocked; the in-memory upload is still dropped.
+  }
+  clearPendingUpload();
+}
+
 function withoutStoredImages(conversations: Conversation[]): Conversation[] {
   return conversations.map((conversation) => ({
     ...conversation,
@@ -82,6 +132,23 @@ function withoutStoredImages(conversations: Conversation[]): Conversation[] {
       return { ...rest, hasImage: true };
     }),
   }));
+}
+
+function mergeImportedConversation(existing: Conversation, incoming: Conversation): Conversation {
+  const previousEvents = new Map((existing.safetyEvents ?? []).map((event) => [event.id, event]));
+  const safetyEvents = (incoming.safetyEvents ?? []).filter((event) => eventSurvivesReset(event, readResetAt())).map((event) => {
+    const previous = previousEvents.get(event.id);
+    if (!previous) {
+      return event;
+    }
+    return {
+      ...event,
+      read: previous.read ?? event.read,
+      acknowledged: previous.acknowledged ?? event.acknowledged,
+      status: previous.status ?? event.status,
+    };
+  });
+  return { ...incoming, safetyEvents };
 }
 
 function persistConversations(conversations: Conversation[]) {
@@ -144,6 +211,7 @@ function readStoredConversations(): Conversation[] {
 export function ConversationStoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [safetyResetAt, setSafetyResetAt] = useState(0);
   const [newSafetyNotification, setNewSafetyNotification] = useState<NewSafetyNotification | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
   const pathname = usePathname();
@@ -152,13 +220,24 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   useEffect(() => {
     // A pairing link (#token=...) is saved and removed from the address bar as soon as any page opens.
     parentToken();
-    const storedConversations = readStoredConversations();
+    const resetAt = readResetAt();
+    setSafetyResetAt(resetAt);
+    const storedConversations = withoutClearedSafetyEvents(readStoredConversations(), resetAt);
     conversationsRef.current = storedConversations;
     setConversations(storedConversations);
     setReady(true);
     const onStorage = (event: StorageEvent) => {
+      if (event.key === SAFETY_RESET_AT_KEY) {
+        const nextResetAt = readResetAt();
+        setSafetyResetAt(nextResetAt);
+        setNewSafetyNotification(null);
+        const nextConversations = withoutClearedSafetyEvents(conversationsRef.current, nextResetAt);
+        conversationsRef.current = nextConversations;
+        setConversations(nextConversations);
+        return;
+      }
       if (event.key === STORAGE_KEY) {
-        const nextConversations = readStoredConversations();
+        const nextConversations = withoutClearedSafetyEvents(readStoredConversations(), readResetAt());
         const notification = findNewestNotification(conversationsRef.current, nextConversations);
         if (notification) {
           setNewSafetyNotification(notification);
@@ -218,14 +297,42 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   }
 
   const importConversations = useCallback((incoming: Conversation[]) => {
-    const known = new Set(conversationsRef.current.map((conversation) => conversation.id));
-    const fresh = incoming.filter((conversation) => conversation && !known.has(conversation.id));
-    if (fresh.length === 0) {
+    const usable = withoutClearedSafetyEvents(
+      incoming.filter((conversation) => conversation && typeof conversation.id === "string"),
+      readResetAt(),
+    );
+    if (usable.length === 0) {
       return;
     }
 
     const previous = conversationsRef.current;
-    const next = [...fresh, ...previous];
+    const byId = new Map(previous.map((conversation) => [conversation.id, conversation]));
+    const next = [...previous];
+    let changed = false;
+
+    for (const item of usable) {
+      const existing = byId.get(item.id);
+      if (!existing) {
+        next.unshift(item);
+        byId.set(item.id, item);
+        changed = true;
+        continue;
+      }
+      const merged = mergeImportedConversation(existing, item);
+      const index = next.findIndex((conversation) => conversation.id === item.id);
+      if (index >= 0) {
+        next[index] = merged;
+        next.splice(index, 1);
+        next.unshift(merged);
+      }
+      byId.set(item.id, merged);
+      changed = true;
+    }
+
+    if (!changed) {
+      return;
+    }
+
     const notification = findNewestNotification(previous, next);
     conversationsRef.current = next;
     setConversations(next);
@@ -301,6 +408,22 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
     ));
   }
 
+  const resetSafetyEvents = useCallback(() => {
+    // Drops parent notifications and pending confirmations for text, image, and voice (including
+    // watch records that would otherwise come back on the next sqlite poll). Child chat listens
+    // to safetyResetAt so in-progress cards and voice-ask also clear.
+    const at = Date.now();
+    writeResetAt(at);
+    dropSessionHoldovers();
+    setSafetyResetAt(at);
+    setNewSafetyNotification(null);
+    setConversations((current) => {
+      const next = current.map(({ safetyEvents: _safetyEvents, ...conversation }) => conversation);
+      conversationsRef.current = next;
+      return next;
+    });
+  }, []);
+
   function replaceMessages(id: string, messages: ConversationMessage[]) {
     setConversations((current) =>
       current.map((conversation) =>
@@ -334,7 +457,7 @@ export function ConversationStoreProvider({ children }: { children: ReactNode })
   }
 
   return (
-    <ConversationStoreContext.Provider value={{ ready, conversations, newSafetyNotification, dismissSafetyNotification, createConversation, appendMessage, addSafetyEvent, updateSafetyEvent, replaceMessages, setConversationCategory, renameConversation, removeConversation, getConversation, importConversations }}>
+    <ConversationStoreContext.Provider value={{ ready, conversations, safetyResetAt, newSafetyNotification, dismissSafetyNotification, createConversation, appendMessage, addSafetyEvent, updateSafetyEvent, replaceMessages, setConversationCategory, renameConversation, removeConversation, getConversation, importConversations, resetSafetyEvents }}>
       {children}
     </ConversationStoreContext.Provider>
   );

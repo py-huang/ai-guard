@@ -10,20 +10,20 @@ import { WATCH_WAVE_BARS, openWatchMic } from "@/lib/watch-mic";
 import { useConversationStore } from "@/store/conversation-store";
 
 // Child-facing wording for each stage of the call. Keep lines short: the watch screen is small.
-const GREETING = "嗨！我是 AI 心守護，你今天想知道什麼呢？";
 const DIALING_HINT = "正在打給 AI 心守護…";
 const CONNECTING_HINT = "快接通了，請等一下";
+const GREETING = "嗨，你今天想聊什麼？";
 const LISTEN_HINT = "請說話，說完停一下就好";
 const NOT_HEARD_HINT = "我沒有聽清楚，可以再說一次";
 const PROCESSING_HINT = "我先檢查一下這句話，再來回答你";
 const NO_MIC_HINT = "沒有取得麥克風，請允許使用麥克風後再試一次";
 const UNAVAILABLE_HINT = "請再試一次，或先結束通話";
-const SILENCE_MS = 2400;
+const SILENCE_MS = 1200;
 const MIN_SPEECH_MS = 450;
 const MAX_SPEECH_MS = 18000;
 
 type LivePhase = "dialing" | "connecting" | "listening" | "processing" | "speaking" | "unavailable" | "unreachable";
-type SpeakKind = "greeting" | "answer" | "guard";
+type SpeakKind = "answer" | "guard" | "greeting";
 type ModelTurn = { role: "user" | "assistant"; content: string };
 
 export type WatchLiveView = {
@@ -48,7 +48,7 @@ export function useWatchLiveCall(onHangup: Hangup) {
   const [clock, setClock] = useState("00:00");
   const [scenario, setScenario] = useState("");
   const [line, setLine] = useState("");
-  const [kind, setKind] = useState<SpeakKind>("greeting");
+  const [kind, setKind] = useState<SpeakKind>("answer");
   const [heard, setHeard] = useState(false);
   const [listenNonce, setListenNonce] = useState(0);
   const onHangupRef = useRef(onHangup);
@@ -68,12 +68,13 @@ export function useWatchLiveCall(onHangup: Hangup) {
     importRef.current = importConversations;
   }, [onHangup, importConversations]);
 
-  // Keeps the masked record of this call. The server decides whether it is stored on the server
-  // (sqlite) or stays in this browser; if the server cannot take it, it stays here too.
-  // It only reads refs, so it is stable and safe to call from the unmount cleanup.
-  const saveRecord = useCallback(() => {
+  // Writes the call so far. Unsafe turns persist immediately so the parent is notified like text
+  // chat; hang-up still writes the full transcript. Always upsert locally; sqlite is extra.
+  const persistCall = useCallback((clear = false) => {
     const turns = recordsRef.current;
-    recordsRef.current = [];
+    if (clear) {
+      recordsRef.current = [];
+    }
     const conversation = buildWatchConversation({
       sessionId: sessionRef.current,
       startedAt: startedAtRef.current || Date.now(),
@@ -83,11 +84,8 @@ export function useWatchLiveCall(onHangup: Hangup) {
     if (!conversation) {
       return;
     }
-    void submitWatchConversation(conversation).then((result) => {
-      if (result !== "sqlite") {
-        importRef.current([conversation]);
-      }
-    });
+    importRef.current([conversation]);
+    void submitWatchConversation(conversation);
   }, []);
 
   useEffect(() => {
@@ -100,9 +98,9 @@ export function useWatchLiveCall(onHangup: Hangup) {
       stopSpeaking();
       micRef.current?.close();
       // Leaving the page mid-call must not lose what was already said.
-      saveRecord();
+      persistCall(true);
     };
-  }, [saveRecord]);
+  }, [persistCall]);
 
   useEffect(() => {
     if (!phase || phase === "dialing" || phase === "connecting" || phase === "unreachable") {
@@ -140,6 +138,7 @@ export function useWatchLiveCall(onHangup: Hangup) {
         return;
       }
       startedAtRef.current = Date.now();
+      setHeard(false);
       setKind("greeting");
       setLine(GREETING);
       setScenario(GREETING);
@@ -331,7 +330,7 @@ export function useWatchLiveCall(onHangup: Hangup) {
           blocked?: boolean;
           protected?: boolean;
           remember?: { user?: string; assistant?: string } | null;
-          record?: { user?: string; safeUser?: string; assistant?: string; status?: string };
+          record?: { user?: string; original?: string; safeUser?: string; assistant?: string; status?: string; reason?: string };
           error?: string;
         };
         if (generation !== generationRef.current) {
@@ -345,11 +344,16 @@ export function useWatchLiveCall(onHangup: Hangup) {
         if (record?.assistant && (record.status === "safe" || record.status === "protected" || record.status === "critical")) {
           recordsRef.current.push({
             user: record.user ?? "",
+            ...(record.original ? { original: record.original } : {}),
+            ...(record.reason ? { reason: record.reason } : {}),
             safeUser: record.safeUser ?? "",
             assistant: record.assistant,
             status: record.status,
             at: Date.now(),
           });
+          if (record.status === "protected" || record.status === "critical") {
+            persistCall();
+          }
         }
         const remember = payload.remember;
         if (remember?.user && remember.assistant) {
@@ -380,7 +384,7 @@ export function useWatchLiveCall(onHangup: Hangup) {
     micRef.current?.close();
     micRef.current = null;
     const clockValue = startedAtRef.current ? formatClock(Date.now() - startedAtRef.current) : "00:00";
-    saveRecord();
+    persistCall(true);
     startedAtRef.current = 0;
     historyRef.current = [];
     setPhase(null);
@@ -400,7 +404,7 @@ export function useWatchLiveCall(onHangup: Hangup) {
     startedAtRef.current = 0;
     setClock("00:00");
     setLine("");
-    setKind("greeting");
+    setKind("answer");
     setHeard(false);
     setScenario(DIALING_HINT);
     setLevels(null);
@@ -431,7 +435,11 @@ function titleFor(phase: LivePhase, kind: SpeakKind, heard: boolean) {
   if (phase === "connecting") return "正在連線";
   if (phase === "listening") return heard ? "我在聽你說" : "已接通，請說話";
   if (phase === "processing") return "正在想答案";
-  if (phase === "speaking") return kind === "guard" ? "我們先聊別的" : "AI 回答中";
+  if (phase === "speaking") {
+    if (kind === "guard") return "我們先聊別的";
+    if (kind === "greeting") return "已接通";
+    return "AI 回答中";
+  }
   if (phase === "unreachable") return "無法接通";
   return "我暫時答不出來";
 }
@@ -451,6 +459,7 @@ function badgeFor(phase: LivePhase, kind: SpeakKind): { label: string; tone: Wat
   if (phase === "connecting") return { label: "正在連線", tone: "sky" };
   if (phase === "listening") return { label: "正在聆聽", tone: "mint" };
   if (phase === "processing" || (phase === "speaking" && kind === "guard")) return { label: "正在安全處理", tone: "mint" };
+  if (phase === "speaking" && kind === "greeting") return { label: "正在打招呼", tone: "mint" };
   if (phase === "speaking") return { label: "AI 正在回答", tone: "sky" };
   if (phase === "unreachable") return { label: "連線失敗", tone: "coral" };
   return { label: "暫無回應", tone: "coral" };

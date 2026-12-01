@@ -3,7 +3,7 @@ import { inspectPii, type PiiKind } from "@/lib/pii-preview";
 import { getConfig } from "@/lib/server/config";
 import { enforceRateLimit, jsonError, parseSessionId, PayloadTooLargeError, readJsonBody, tooLargeResponse } from "@/lib/server/http";
 import { logError, logWarn } from "@/lib/server/log";
-import { SAFETY_REJECTED_MESSAGE, SAFETY_UNAVAILABLE_MESSAGE } from "@/lib/server/safety";
+import { SAFETY_REJECTED_MESSAGE, SAFETY_UNAVAILABLE_MESSAGE, SafetyUnavailableError, screenChildRisk } from "@/lib/server/safety";
 import { stripSocraticInboundPrefix } from "@/lib/socratic";
 
 type InspectBody = {
@@ -61,6 +61,19 @@ export async function POST(request: Request) {
 
   try {
     const result = await inspectWithGateway(sessionId, text);
+    let blocked = result.blocked;
+    let blockCategory: string | null = result.block_category;
+    let childMessage = result.child_message;
+    if (!blocked) {
+      // The word lists passed it. Ask Gemini whether the child is telling us something about
+      // themselves; if so it is handled exactly like a list hit (blocked, parent notified).
+      const risk = await screenChildRisk(result.processed_text);
+      if (risk) {
+        blocked = true;
+        blockCategory = risk.category;
+        childMessage = risk.childMessage;
+      }
+    }
     const hits = result.entities.map((entity) => ({
       kind: ENTITY_KIND[entity.entity_type] ?? ("其他" as PiiKind),
       value: entity.original,
@@ -83,8 +96,9 @@ export async function POST(request: Request) {
     return Response.json(
       {
         source: "gateway",
-        blocked: result.blocked,
-        childMessage: result.child_message,
+        blocked,
+        blockCategory,
+        childMessage,
         processedText: result.processed_text,
         hits,
         safeText: safeText || (hits.length ? "個人資料已隱藏" : text),
@@ -94,6 +108,11 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof GatewayRejectedError) {
       return jsonError(SAFETY_REJECTED_MESSAGE, 400);
+    }
+
+    if (error instanceof SafetyUnavailableError) {
+      // The risk check could not answer (already logged): hold the message rather than pass it.
+      return jsonError(SAFETY_UNAVAILABLE_MESSAGE, 503, { retryable: true });
     }
 
     if (error instanceof GatewayUnavailableError && config.gateway.allowLocalFallback) {

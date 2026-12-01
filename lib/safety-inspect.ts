@@ -3,6 +3,8 @@ import type { PiiHit, PiiPreview } from "@/lib/pii-preview";
 export type SafetyInspectResponse = {
   source: "gateway" | "local";
   blocked: boolean;
+  /** Content-safety category when `blocked`; missing from the local fallback. */
+  blockCategory?: string | null;
   childMessage: string | null;
   processedText: string;
   hits: PiiHit[];

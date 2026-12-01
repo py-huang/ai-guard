@@ -93,7 +93,7 @@ const steps: Record<WatchStepId, WatchStep> = {
   },
   connected: {
     title: "已接通，請說話",
-    scenario: "語音引導：嗨！我是 AI 心守護，你今天想知道什麼呢？",
+    scenario: "請說話，說完停一下就好",
     badge: "正在聆聽",
     tone: "mint",
     headline: "00:00",
@@ -308,9 +308,9 @@ export function WatchVoiceFlow() {
         回到首頁
       </Link>
       <div className="flex w-[min(430px,calc(100vw-2rem))] flex-col items-center gap-3">
-        <div className="max-h-28 w-full overflow-y-auto text-center">
-          <p className="text-sm leading-5 font-bold text-[#333852]">{title}</p>
-          <p className="mt-1 text-xs leading-5 whitespace-pre-line text-[#506058]">{scenario}</p>
+        <div className="max-h-36 w-full overflow-y-auto text-center [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <p className="text-2xl leading-8 font-bold text-[#333852]">{title}</p>
+          <p className="mt-1 text-xl leading-7 whitespace-pre-line text-[#506058]">{scenario}</p>
         </div>
         <div className="w-[min(430px,calc(100vw-2rem),calc((100dvh-9rem)*430/592))]">
           <WatchVoiceCall

@@ -25,6 +25,7 @@ graph LR
 * 圖片只接受經 Gateway 遮罩產生的版本。
 * 模型回覆回到孩子前會再過一次出站柵欄。
 * Gateway 失聯時拒絕服務（fail-closed），不會把未檢查內容送給模型。
+* 詞表沒擋下的文字，會再請 Gemini 小模型補判自傷／被欺負／情緒低落（只送已代號化文字）；判為高風險同樣擋下並通知家長，逾時一樣 fail-closed。設定見 `.env.example` 的 `RISK_CHECK_ENABLED`。
 * 所有外部呼叫都有 timeout；Gemini 有 retry + backoff + 模型備援。
 
 | 路由 | 類型 | 用途 |

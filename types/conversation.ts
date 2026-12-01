@@ -18,6 +18,8 @@ export type SafetyEvent = {
   maskedOriginal?: string;
   safeText?: string;
   fields?: string[];
+  /** Content-safety category behind a critical event, e.g. "bullied". */
+  reason?: string;
   status?: SafetyEventStatus;
   read?: boolean;
   acknowledged?: boolean;
@@ -26,6 +28,8 @@ export type SafetyEvent = {
 export type ConversationMessage = {
   role: "user" | "assistant" | "system-note";
   content: string;
+  /** The child's own words before PII masking. Only the parent detail page shows it. */
+  originalContent?: string;
   protected?: boolean;
   blocked?: boolean;
   hasImage?: boolean;

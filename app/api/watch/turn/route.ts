@@ -13,6 +13,7 @@ import {
   SafetyRejectedError,
   SafetyUnavailableError,
   sanitizeForModel,
+  screenChildRisk,
 } from "@/lib/server/safety";
 import { toSpokenLine } from "@/lib/speak-text";
 import { maskVaultTokensForParent, replaceVaultTokensForChild } from "@/lib/vault-tokens";
@@ -62,7 +63,15 @@ export async function POST(request: Request) {
   }
 
   try {
-    const inbound = await inspectInbound(sessionId, text);
+    let inbound = await inspectInbound(sessionId, text);
+    if (!inbound.blocked) {
+      // Same second opinion as the web chat: a child who says they want to die or are being bullied
+      // rarely uses a phrase the word lists hold. A hit is recorded as a critical turn for parents.
+      const risk = await screenChildRisk(inbound.processedText);
+      if (risk) {
+        inbound = { ...inbound, blocked: true, blockCategory: risk.category, childMessage: risk.childMessage };
+      }
+    }
     if (inbound.blocked || classifyUnsafeText(inbound.processedText)) {
       const speak = toSpokenLine(inbound.childMessage || CHILD_BLOCK_REPLY);
       return Response.json({
@@ -70,9 +79,16 @@ export async function POST(request: Request) {
         blocked: true,
         protected: inbound.protected,
         remember: null,
-        // Parents see what was said (PII still masked) so they know what happened; the child's
-        // own screens show a placeholder instead.
-        record: { user: maskVaultTokensForParent(inbound.processedText), safeUser: "", assistant: speak, status: "critical" },
+        // Parents see what was said so they know what happened; the child's own screens show a
+        // placeholder instead.
+        record: {
+          user: maskVaultTokensForParent(inbound.processedText),
+          original: text,
+          safeUser: "",
+          assistant: speak,
+          status: "critical",
+          ...(inbound.blockCategory ? { reason: inbound.blockCategory } : {}),
+        },
       });
     }
 
@@ -106,9 +122,11 @@ export async function POST(request: Request) {
         user: inbound.processedText,
         assistant: modelReply,
       },
-      // What the parent pages keep: masked text only, never the child's original words.
+      // Parent lists show the masked text; the child's own words are kept only for the parent's
+      // detail page and are never sent to the model.
       record: {
         user: maskVaultTokensForParent(inbound.processedText),
+        ...(inbound.protected ? { original: text } : {}),
         safeUser: replaceVaultTokensForChild(inbound.processedText),
         assistant: speak,
         status: unsafe ? "critical" : inbound.protected ? "protected" : "safe",
@@ -138,6 +156,7 @@ async function inspectInbound(sessionId: string, text: string) {
     const result = await inspectWithGateway(sessionId, text);
     return {
       blocked: result.blocked,
+      blockCategory: result.block_category,
       childMessage: result.child_message,
       processedText: result.processed_text.trim() || text,
       protected: result.entities.length > 0,
@@ -151,6 +170,7 @@ async function inspectInbound(sessionId: string, text: string) {
       const local = inspectPii(text);
       return {
         blocked: false,
+        blockCategory: null,
         childMessage: null,
         processedText: local.safeText || text,
         protected: local.hits.length > 0,

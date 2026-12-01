@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowLeft, ThumbsUp, X, Zap } from "lucide-react";
 
+import { MobileHeaderActions } from "@/components/mobile-header-actions";
+import { currentWeek, weekContaining } from "@/lib/week";
 import { useConversationStore } from "@/store/conversation-store";
 import { useWritingStore } from "@/store/writing-store";
 import type { Conversation, ConversationCategory } from "@/types/conversation";
@@ -49,27 +51,6 @@ const historyIcons = {
   english: { src: "/mobile/history-icon-english-abc.svg", size: 28, shadow: true },
   voice: { src: "/mobile/history-icon-voice-microphone.svg", size: 20 },
 } satisfies Record<string, HistoryIcon>;
-
-function weekContaining(timestamp: number) {
-  const start = new Date(timestamp);
-  start.setHours(0, 0, 0, 0);
-  const daysSinceMonday = (start.getDay() + 6) % 7;
-  start.setDate(start.getDate() - daysSinceMonday);
-
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  end.setHours(23, 59, 59, 999);
-
-  return {
-    startAt: start.getTime(),
-    endAt: end.getTime(),
-    label: `${start.getMonth() + 1}/${start.getDate()}–${end.getMonth() + 1}/${end.getDate()}`,
-  };
-}
-
-function currentWeek() {
-  return weekContaining(Date.now());
-}
 
 function conversationIcon(
   conversation: Conversation,
@@ -190,9 +171,7 @@ export function MobileHistoryPage() {
           <h1 className="truncate text-[18px] font-bold leading-7">{isCurrentWeek ? "本週提問紀錄" : "歷史提問紀錄"}</h1>
           <p className="truncate text-[12px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">小宇 · {week.label}</p>
         </div>
-        <Link className="grid size-10 shrink-0 place-items-center rounded-full" href="/mobile/notify/" aria-label="通知">
-          <img src="/mobile/nav-notification-action.svg" width="20" height="20" alt="" aria-hidden="true" />
-        </Link>
+        <MobileHeaderActions />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="flex flex-col gap-3 px-4 py-4">
@@ -234,7 +213,11 @@ export function MobileHistoryPage() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-medium leading-5 tracking-[0.1px] text-black">{record.title}</span>
                       <span className="mt-2 flex items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">小宇 · {record.metadataCategory} · {formatRecordTime(record.updatedAt)}{record.durationLabel ? ` · ${record.durationLabel}` : ""}</span>
+                        <span className="flex min-w-0 flex-1 items-center gap-1 truncate text-[11px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">
+                          小宇 ·{" "}
+                          {record.metadataCategory === "語音" ? <span className="shrink-0 rounded-full bg-[#ecf6ff] px-2 text-[#25324a]">語音</span> : record.metadataCategory}
+                          {" "}· <span className="truncate">{formatRecordTime(record.updatedAt)}{record.durationLabel ? ` · ${record.durationLabel}` : ""}</span>
+                        </span>
                         <span className={`shrink-0 rounded-full px-3 py-2 text-[12px] font-medium leading-[18px] tracking-[0.2px] ${record.statusTone === "safe" ? "bg-[#ddf5ea] text-[#177049]" : "bg-[#fff8d9] text-[#8a6400]"}`}>{record.status}</span>
                       </span>
                       {record.description ? <span className="mt-2 block text-[13px] leading-[18px] tracking-[0.2px] text-[#506058]">{record.description}</span> : null}
@@ -296,9 +279,7 @@ export function MobileHistoryDetail({ conversationId }: { conversationId: string
               : `${detailTime}${detailTime && topic ? " · " : ""}${topic}`}
           </p>
         </div>
-        <Link className="grid size-10 shrink-0 place-items-center rounded-full" href="/mobile/notify/" aria-label="通知">
-          <img src="/mobile/nav-notification-action.svg" width="20" height="20" alt="" aria-hidden="true" />
-        </Link>
+        <MobileHeaderActions />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="px-4 pt-3">
@@ -314,7 +295,7 @@ export function MobileHistoryDetail({ conversationId }: { conversationId: string
             <p>安全狀態：{watchSafety}</p>
             <section className="mt-1 rounded-[20px] border border-[#dde3df] bg-white p-4" aria-label="通話錄音">
               <h2 className="text-[14px] font-bold leading-[22px] tracking-[0.1px]">通話錄音</h2>
-              <p className="mt-1 text-[12px] leading-5 text-[#506058]">為了保護孩子的隱私，這通電話不保存錄音，只保留遮蔽個資後的文字稿。</p>
+              <p className="mt-1 text-[12px] leading-5 text-[#506058]">為了保護孩子的隱私，這通電話不保存錄音，只保留文字稿。含個資的句子只在這一頁顯示原話。</p>
             </section>
             <h2 className="mt-1 text-[12px] font-medium leading-[18px] tracking-[0.2px] text-[#506058]">逐字稿</h2>
             <p className="text-[11px] leading-[18px] text-[#506058]">文字稿由語音轉文字自動產生，可能因環境噪音、口音或收音品質而不完全準確。</p>
@@ -331,6 +312,7 @@ export function MobileHistoryDetail({ conversationId }: { conversationId: string
             const isUser = message.role === "user";
             const isProtected = isUser && "protected" in message && message.protected;
             const hasImage = "hasImage" in message && message.hasImage;
+            const original = isUser && "originalContent" in message ? message.originalContent : undefined;
 
             return (
               <div className="flex flex-col gap-2" key={`${message.role}-${index}`}>
@@ -340,7 +322,7 @@ export function MobileHistoryDetail({ conversationId }: { conversationId: string
                       {isUser ? "小宇" : "智靈 AI"}
                     </p>
                     <p className="whitespace-pre-wrap break-words text-[14px] leading-6 text-[#13221b]">
-                      {message.content || (hasImage ? "圖片提問" : "")}
+                      {original || message.content || (hasImage ? "圖片提問" : "")}
                     </p>
                   </div>
                 </div>
@@ -350,7 +332,9 @@ export function MobileHistoryDetail({ conversationId }: { conversationId: string
                       已攔截 · 未送給 AI
                     </span>
                     <p className="text-[14px] leading-[22px] text-[#506058]">
-                      安全機制已攔下這句話，沒有送給 AI。上方是孩子說的內容（個資已遮蔽），只有家長看得到。
+                      {original
+                        ? "安全機制已攔下這句話，沒有送給 AI。上方是孩子的原話，只有家長看得到。"
+                        : "安全機制已攔下這句話，沒有送給 AI。上方是孩子說的內容，只有家長看得到。"}
                     </p>
                   </div>
                 ) : null}
@@ -360,7 +344,7 @@ export function MobileHistoryDetail({ conversationId }: { conversationId: string
                       PII PROTECTED · 個資已保護
                     </span>
                     <p className="text-[14px] leading-[22px] text-[#506058]">
-                      姓名與學校已移除；原始個資未送出 AI。
+                      {original ? <>上方是孩子的原話，只有家長看得到。送給 AI 的是遮蔽後的版本：「{message.content}」</> : "個人資料已遮蔽，原始個資未送出 AI。"}
                     </p>
                   </div>
                 ) : null}

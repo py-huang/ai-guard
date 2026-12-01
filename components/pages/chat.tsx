@@ -21,6 +21,7 @@ import { ChildOutlineButton } from "@/components/child-outline-button";
 import { SpeakButton } from "@/components/speak-button";
 import { ComposerAttach } from "@/components/composer-attach";
 import { ProtectedBadge } from "@/components/protected-badge";
+import { ProgressHint } from "@/components/progress-hint";
 import { takePendingUpload } from "@/lib/pending-upload";
 import { ImageBlockedCard, ImageParentApprovedCard, ImageParentDeclinedCard, ImageParentPendingCard, ImageReviewCard, ImageSoftScanPreview } from "@/components/pages/image-review-card";
 import { VoiceAsk } from "@/components/pages/voice-ask";
@@ -42,7 +43,7 @@ type ChatProps = {
 
 export function Chat({ conversationId }: ChatProps) {
   const router = useRouter();
-  const { ready, createConversation, getConversation, appendMessage, addSafetyEvent, updateSafetyEvent, setConversationCategory, renameConversation, removeConversation } = useConversationStore();
+  const { ready, safetyResetAt, createConversation, getConversation, appendMessage, addSafetyEvent, updateSafetyEvent, setConversationCategory, renameConversation, removeConversation } = useConversationStore();
   const { addDraft } = useWritingStore();
   const [demoConversationId, setDemoConversationId] = useState(conversationId ?? "");
   const activeConversationId = conversationId || demoConversationId;
@@ -69,8 +70,9 @@ export function Chat({ conversationId }: ChatProps) {
   const started = useRef(false);
   const pendingEventId = useRef<string | null>(null);
   const restoredConversationId = useRef<string | null>(null);
+  const seenSafetyResetAt = useRef<number | undefined>(undefined);
 
-  function recordEvent(type: SafetyEvent["type"], details: Partial<Pick<SafetyEvent, "originalText" | "maskedOriginal" | "safeText" | "fields" | "category" | "status">> = {}) {
+  function recordEvent(type: SafetyEvent["type"], details: Partial<Pick<SafetyEvent, "originalText" | "maskedOriginal" | "safeText" | "fields" | "category" | "status" | "reason">> = {}) {
     if (!conversation) return "";
     const id = typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
@@ -120,7 +122,14 @@ export function Chat({ conversationId }: ChatProps) {
       }
     }
     const pending = conversation.safetyEvents?.find((item) => item.id === pendingEventId.current);
-    if (!pending || (pending.category === "image" && !redactedImageUrl)) return;
+    if (!pending || pending.status === "cancelled" || pending.status === "completed") {
+      if (pendingEventId.current) {
+        pendingEventId.current = null;
+        setGuard("none");
+      }
+      return;
+    }
+    if (pending.category === "image" && !redactedImageUrl) return;
     if (pending.status === "pending") setGuard("parent-pending");
     if (pending.status === "approved") setGuard("parent-approved");
     if (pending.status === "revision") setGuard("parent-revision");
@@ -141,6 +150,29 @@ export function Chat({ conversationId }: ChatProps) {
       fileRef.current.value = "";
     }
   }
+
+  useEffect(() => {
+    if (seenSafetyResetAt.current === undefined) {
+      seenSafetyResetAt.current = safetyResetAt;
+      return;
+    }
+    if (seenSafetyResetAt.current === safetyResetAt) {
+      return;
+    }
+    seenSafetyResetAt.current = safetyResetAt;
+    pendingEventId.current = null;
+    setGuard("none");
+    setPreview(null);
+    setRawDraft("");
+    setDraft("");
+    setError("");
+    setBusy(false);
+    setImageScanning(false);
+    setLlmPrompt("");
+    setSafetyTouched(false);
+    setVoiceOpen(false);
+    clearImage();
+  }, [safetyResetAt]);
 
   useEffect(() => {
     if (!ready || conversationId || started.current || typeof window === "undefined") {
@@ -197,11 +229,15 @@ export function Chat({ conversationId }: ChatProps) {
     const imageBase64 = options?.imageBase64 || redactedImageBase64;
     const visibleText = stripSocraticInboundPrefix(text);
     const blocked = classifyUnsafeText(text);
+    const isProtected = !options?.parentApprovedDemo && Boolean(options?.protected || safetyTouched || imageBase64);
+    const pendingOriginal = conversation.safetyEvents?.find((event) => event.id === pendingEventId.current)?.originalText;
+    const originalContent = isProtected && !options?.hasImage ? pendingOriginal ?? (preview?.hits.length ? rawDraft : undefined) : undefined;
     const userMessage: ConversationMessage = {
       role: "user",
       content: visibleText,
+      ...(originalContent && originalContent !== visibleText ? { originalContent } : {}),
       ...(blocked ? { blocked: true } : {}),
-      protected: !options?.parentApprovedDemo && Boolean(options?.protected || safetyTouched || imageBase64),
+      protected: isProtected,
       hasImage: options?.hasImage || Boolean(imageBase64),
       imagePreview: options?.imagePreview || (imageBase64 ? pngDataUrl(imageBase64) : undefined),
     };
@@ -263,11 +299,24 @@ export function Chat({ conversationId }: ChatProps) {
       const data = (await response.json().catch(() => null)) as {
         choices?: { message?: { content?: string } }[];
         grounding?: { sources?: { title?: string }[] };
+        blocked?: boolean;
+        blockCategory?: string;
         error?: string;
       } | null;
       const content = data?.choices?.[0]?.message?.content?.trim();
       if (!response.ok || !content) {
         throw new Error(data?.error || "暫時無法回覆。");
+      }
+      if (data?.blocked) {
+        // The server's own check stopped this turn (the page's inspect step did not): treat it like
+        // any other block, so the parent is told.
+        if (options?.parentApprovedDemo) {
+          finishUserMessage();
+          resolvePending("completed");
+        }
+        recordEvent("critical", { originalText: visibleText, maskedOriginal: visibleText, ...(data.blockCategory ? { reason: data.blockCategory } : {}) });
+        appendMessage(conversation.id, { role: "assistant", content, blocked: true });
+        return;
       }
       if (options?.parentApprovedDemo) {
         finishUserMessage();
@@ -302,9 +351,14 @@ export function Chat({ conversationId }: ChatProps) {
       const result = await inspectSafety(conversation.id, text);
       if (result.blocked) {
         const maskedText = maskPiiOriginal(text, result.hits) ?? text;
-        recordEvent("critical", { originalText: text, maskedOriginal: maskedText });
+        recordEvent("critical", { originalText: text, maskedOriginal: maskedText, ...(result.blockCategory ? { reason: result.blockCategory } : {}) });
         // Stored for the parent pages; the child's own screens show a placeholder for blocked lines.
-        appendMessage(conversation.id, { role: "user", content: maskedText, blocked: true });
+        appendMessage(conversation.id, {
+          role: "user",
+          content: maskedText,
+          ...(maskedText !== text ? { originalContent: text } : {}),
+          blocked: true,
+        });
         if (conversation.title === text.slice(0, 24)) renameConversation(conversation.id, "新對話");
         appendMessage(conversation.id, {
           role: "assistant",
@@ -732,7 +786,7 @@ export function Chat({ conversationId }: ChatProps) {
             />
           ) : null}
 
-          {busy ? <p className="whitespace-nowrap text-[#8a968f]">AI 正在想…</p> : null}
+          {busy ? <ProgressHint variant="card" messages={["正在檢查文字內容…", "正在想答案…", "快好了…"]} /> : null}
           {error ? <p className="text-[#c02d32]">{error}</p> : null}
         </div>
 
